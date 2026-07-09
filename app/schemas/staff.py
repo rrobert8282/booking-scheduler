@@ -2,7 +2,6 @@ from pydantic import BaseModel, ConfigDict
 
 
 class StaffCreate(BaseModel):
-    business_id: int
     name: str
 
 

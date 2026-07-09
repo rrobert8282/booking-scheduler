@@ -3,10 +3,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.routers import businesses, staff, services, availability, bookings
+from app.routers import businesses, staff, services, availability, bookings, auth
 
 app = FastAPI(title="Appointment Scheduler API")
 
+app.include_router(auth.router)
 app.include_router(businesses.router)
 app.include_router(staff.router)
 app.include_router(services.router)

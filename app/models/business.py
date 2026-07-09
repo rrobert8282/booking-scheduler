@@ -12,3 +12,5 @@ class Business(Base):
     name: Mapped[str] = mapped_column(String, nullable=False)
     timezone: Mapped[str] = mapped_column(String, nullable=False)
     settings: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    email: Mapped[str] = mapped_column(String, nullable=True, unique=True)
+    password_hash: Mapped[str] = mapped_column(String, nullable=True)

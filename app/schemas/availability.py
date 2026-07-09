@@ -1,5 +1,5 @@
 from datetime import time
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class AvailabilitySlotResponse(BaseModel):
@@ -17,11 +17,10 @@ class AvailabilityRuleCreate(BaseModel):
 
 
 class AvailabilityRuleResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     staff_id: int
     day_of_week: int
     start_time: time
     end_time: time
-
-    class Config:
-        from_attributes = True

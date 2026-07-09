@@ -11,15 +11,22 @@ from app.schemas.availability import (
     AvailabilityRuleResponse,
 )
 from app.services.availability_service import get_open_slots
+from app.auth.dependencies import get_current_business
 
 router = APIRouter(tags=["availability"])
 
 
 @router.post("/availability-rules", response_model=AvailabilityRuleResponse, status_code=201)
-def create_availability_rule(payload: AvailabilityRuleCreate, db: Session = Depends(get_db)):
+def create_availability_rule(
+    payload: AvailabilityRuleCreate,
+    db: Session = Depends(get_db),
+    current_business: Business = Depends(get_current_business),
+):
     staff = db.query(Staff).filter(Staff.id == payload.staff_id).first()
     if staff is None:
         raise HTTPException(status_code=404, detail="Staff not found")
+    if staff.business_id != current_business.id:
+        raise HTTPException(status_code=403, detail="This staff member does not belong to your business")
 
     rule = AvailabilityRule(
         staff_id=payload.staff_id,

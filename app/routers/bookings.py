@@ -27,7 +27,9 @@ def create_booking_route(payload: BookingCreate, db: Session = Depends(get_db)):
     except SlotConflictError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        detail = str(e)
+        status_code = 404 if "not found" in detail.lower() else 400
+        raise HTTPException(status_code=status_code, detail=detail)
     return booking
 
 
@@ -60,4 +62,6 @@ def reschedule_booking_route(
     except BookingNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except InvalidBookingStateError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

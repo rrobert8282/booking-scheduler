@@ -4,17 +4,18 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Staff, Business
 from app.schemas.staff import StaffCreate, StaffResponse
+from app.auth.dependencies import get_current_business
 
 router = APIRouter(tags=["staff"])
 
 
 @router.post("/staff", response_model=StaffResponse, status_code=201)
-def create_staff(payload: StaffCreate, db: Session = Depends(get_db)):
-    business = db.query(Business).filter(Business.id == payload.business_id).first()
-    if business is None:
-        raise HTTPException(status_code=404, detail="Business not found")
-
-    staff = Staff(business_id=payload.business_id, name=payload.name)
+def create_staff(
+    payload: StaffCreate,
+    db: Session = Depends(get_db),
+    current_business: Business = Depends(get_current_business),
+):
+    staff = Staff(business_id=current_business.id, name=payload.name)
     db.add(staff)
     db.commit()
     db.refresh(staff)

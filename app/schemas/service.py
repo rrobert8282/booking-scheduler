@@ -2,7 +2,6 @@ from pydantic import BaseModel, ConfigDict
 
 
 class ServiceCreate(BaseModel):
-    business_id: int
     name: str
     duration_minutes: int
     buffer_before_minutes: int = 0
