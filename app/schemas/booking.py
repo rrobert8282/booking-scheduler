@@ -1,16 +1,27 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class BookingCreate(BaseModel):
+    """
+    Create a new booking. `start_at_utc` should be one of the exact
+    `start_at_utc` values returned by GET /availability - the server
+    computes `end_at` from the service's duration and validates the
+    slot is still open before confirming.
+    """
     business_id: int
     staff_id: int
     service_id: int
     client_name: str
     client_email: EmailStr
     client_phone: str | None = None
-    start_at_utc: datetime  # client picks a slot from /availability, sends its start_at_utc back
-    custom_fields: dict = {}
+    start_at_utc: datetime = Field(
+        ..., description="UTC start time, typically copied from an /availability response"
+    )
+    custom_fields: dict = Field(
+        default_factory=dict,
+        description="Arbitrary business-specific data (e.g. {'notes': 'first-time client'})",
+    )
 
 
 class BookingResponse(BaseModel):
@@ -30,4 +41,6 @@ class BookingResponse(BaseModel):
 
 
 class BookingRescheduleRequest(BaseModel):
-    new_start_at_utc: datetime
+    new_start_at_utc: datetime = Field(
+        ..., description="New UTC start time, typically copied from an /availability response"
+    )
