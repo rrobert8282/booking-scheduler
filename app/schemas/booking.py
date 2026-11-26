@@ -44,3 +44,9 @@ class BookingRescheduleRequest(BaseModel):
     new_start_at_utc: datetime = Field(
         ..., description="New UTC start time, typically copied from an /availability response"
     )
+
+
+class BookingListItem(BookingResponse):
+    """A booking in the business's own list, with the names a front desk reads."""
+    service_name: str
+    staff_name: str

@@ -1,9 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.auth.dependencies import get_current_business
 from app.database import get_db
-from app.models import Booking
-from app.schemas.booking import BookingCreate, BookingResponse, BookingRescheduleRequest
+from app.models import Booking, Business, Service, Staff
+from app.schemas.booking import (
+    BookingCreate,
+    BookingListItem,
+    BookingResponse,
+    BookingRescheduleRequest,
+)
 from app.services.booking_service import create_booking, cancel_booking, reschedule_booking
 from app.core.exceptions import SlotConflictError, BookingNotFoundError, InvalidBookingStateError
 
@@ -31,6 +39,47 @@ def create_booking_route(payload: BookingCreate, db: Session = Depends(get_db)):
         status_code = 404 if "not found" in detail.lower() else 400
         raise HTTPException(status_code=status_code, detail=detail)
     return booking
+
+
+def _as_utc(moment: datetime | None) -> datetime | None:
+    # A time without a zone is taken as UTC, like every other time in this API.
+    if moment is not None and moment.tzinfo is None:
+        return moment.replace(tzinfo=timezone.utc)
+    return moment
+
+
+@router.get("", response_model=list[BookingListItem])
+def list_bookings_route(
+    start_from: datetime | None = Query(None, description="Only bookings starting at or after this UTC time"),
+    start_before: datetime | None = Query(None, description="Only bookings starting before this UTC time"),
+    status: str | None = Query(None, description="Only bookings with this status, e.g. confirmed or cancelled"),
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    current_business: Business = Depends(get_current_business),
+):
+    """The authenticated business's bookings, earliest first."""
+    query = (
+        db.query(Booking, Service.name, Staff.name)
+        .join(Service, Service.id == Booking.service_id)
+        .join(Staff, Staff.id == Booking.staff_id)
+        .filter(Booking.business_id == current_business.id)
+    )
+    if start_from is not None:
+        query = query.filter(Booking.start_at >= _as_utc(start_from))
+    if start_before is not None:
+        query = query.filter(Booking.start_at < _as_utc(start_before))
+    if status is not None:
+        query = query.filter(Booking.status == status)
+
+    rows = query.order_by(Booking.start_at, Booking.id).limit(limit).all()
+    return [
+        BookingListItem(
+            **BookingResponse.model_validate(booking).model_dump(),
+            service_name=service_name,
+            staff_name=staff_name,
+        )
+        for booking, service_name, staff_name in rows
+    ]
 
 
 @router.get("/{booking_id}", response_model=BookingResponse)

@@ -75,12 +75,13 @@ Full interactive documentation with request/response schemas is available at [`/
 | POST | `/services` | Yes | Create a service (with duration and buffer times) |
 | POST | `/availability-rules` | Yes | Define a recurring weekly availability window for a staff member |
 | GET | `/availability` | No | Get open slots for a staff member, service, and date |
+| GET | `/bookings` | Yes | List the business's bookings, earliest first, with service and staff names (filters: `start_from`, `start_before`, `status`, `limit`) |
 | POST | `/bookings` | No | Create a booking |
 | GET | `/bookings/{id}` | No | Look up a booking |
 | PATCH | `/bookings/{id}/cancel` | No | Cancel a booking |
 | PATCH | `/bookings/{id}/reschedule` | No | Reschedule to a new time (preserves history) |
 
-Booking/availability endpoints are intentionally public — clients shouldn't need an account to book an appointment. Management endpoints (creating staff, services, or rules) require a business's JWT and are automatically scoped to that business.
+Booking/availability endpoints are intentionally public (except the business's own list of bookings) — clients shouldn't need an account to book an appointment. Management endpoints (creating staff, services, or rules) require a business's JWT and are automatically scoped to that business.
 
 ## Running locally
 
@@ -106,7 +107,7 @@ Visit `http://127.0.0.1:8000/docs` for interactive API docs.
 ./venv/bin/pytest
 ```
 
-Unit tests cover the availability engine in isolation (no HTTP layer), including a DST-boundary date case. Conflict detection, cancellation windows, and reschedule behavior were additionally verified end-to-end via live API calls during development.
+Unit tests cover the availability engine in isolation (no HTTP layer), including a DST-boundary date case. `tests/test_list_bookings.py` goes through the HTTP layer and writes to the database in `DATABASE_URL` (removing what it wrote afterwards), so run it against a development database, never production. Conflict detection, cancellation windows, and reschedule behavior were additionally verified end-to-end via live API calls during development.
 
 ## MVP scope vs. future work
 
