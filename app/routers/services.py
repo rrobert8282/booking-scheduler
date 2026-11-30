@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.database import get_db
-from app.models import Service, Business
-from app.schemas.service import ServiceCreate, ServiceResponse
 from app.auth.dependencies import get_current_business
+from app.core.exceptions import NotFoundError
+from app.database import get_db, get_or_404, save
+from app.models import Business, Service
+from app.schemas.service import BufferUpdate, ServiceCreate, ServiceResponse
 
 router = APIRouter(tags=["services"])
 
@@ -15,25 +16,27 @@ def create_service(
     db: Session = Depends(get_db),
     current_business: Business = Depends(get_current_business),
 ):
-    service = Service(
-        business_id=current_business.id,
-        name=payload.name,
-        duration_minutes=payload.duration_minutes,
-        buffer_before_minutes=payload.buffer_before_minutes,
-        buffer_after_minutes=payload.buffer_after_minutes,
-    )
-    db.add(service)
-    db.commit()
-    db.refresh(service)
-    return service
+    return save(db, Service(business_id=current_business.id, **payload.model_dump()))
+
+
+@router.put("/services/{service_id}/buffers", response_model=ServiceResponse)
+def set_buffers(
+    service_id: int,
+    payload: BufferUpdate,
+    db: Session = Depends(get_db),
+    current_business: Business = Depends(get_current_business),
+):
+    service = get_or_404(db, Service, service_id)
+    if service.business_id != current_business.id:
+        raise NotFoundError("Service not found")
+    service.buffer_before_minutes = payload.buffer_before_minutes
+    service.buffer_after_minutes = payload.buffer_after_minutes
+    return save(db, service)
 
 
 @router.get("/services/{service_id}", response_model=ServiceResponse)
 def get_service(service_id: int, db: Session = Depends(get_db)):
-    service = db.query(Service).filter(Service.id == service_id).first()
-    if service is None:
-        raise HTTPException(status_code=404, detail="Service not found")
-    return service
+    return get_or_404(db, Service, service_id)
 
 
 @router.get("/businesses/{business_id}/services", response_model=list[ServiceResponse])

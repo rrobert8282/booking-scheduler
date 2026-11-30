@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.database import get_db
-from app.models import Staff, Business
-from app.schemas.staff import StaffCreate, StaffResponse
 from app.auth.dependencies import get_current_business
+from app.database import get_db, get_or_404, save
+from app.models import Business, Staff
+from app.schemas.staff import StaffCreate, StaffResponse
 
 router = APIRouter(tags=["staff"])
 
@@ -15,19 +15,12 @@ def create_staff(
     db: Session = Depends(get_db),
     current_business: Business = Depends(get_current_business),
 ):
-    staff = Staff(business_id=current_business.id, name=payload.name)
-    db.add(staff)
-    db.commit()
-    db.refresh(staff)
-    return staff
+    return save(db, Staff(business_id=current_business.id, **payload.model_dump()))
 
 
 @router.get("/staff/{staff_id}", response_model=StaffResponse)
 def get_staff(staff_id: int, db: Session = Depends(get_db)):
-    staff = db.query(Staff).filter(Staff.id == staff_id).first()
-    if staff is None:
-        raise HTTPException(status_code=404, detail="Staff not found")
-    return staff
+    return get_or_404(db, Staff, staff_id)
 
 
 @router.get("/businesses/{business_id}/staff", response_model=list[StaffResponse])

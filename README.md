@@ -1,36 +1,26 @@
 # Appointment Scheduler API
 
-A multi-tenant REST API for appointment-based small service businesses (salons, tutors, and similar). Built as a portfolio project, with the goal of eventually running a real small business's actual booking needs.
+A multi-tenant REST API for appointment-based small businesses (salons, tutors and similar).
 
-**Live API:** https://booking-scheduler-5dct.onrender.com
-**Interactive docs (Swagger):** https://booking-scheduler-5dct.onrender.com/docs
-**Repo:** https://github.com/rrobert8282/booking-scheduler
+**Live API:** https://booking-scheduler-5dct.onrender.com ([docs](https://booking-scheduler-5dct.onrender.com/docs)). It runs on Render's free tier, so the first request after idle time is slow.
 
-> Note: the API is hosted on Render's free tier, which spins down after inactivity. The first request after idle time may take 10-30 seconds to respond while the service wakes up.
+Businesses define staff, services and weekly availability. Clients look up open slots and book without an account.
 
-## What this is
+**Stack:** Python 3.12, FastAPI, SQLAlchemy 2.0, PostgreSQL (Neon), Alembic, JWT (PyJWT) and bcrypt.
 
-Businesses define staff, services, and recurring weekly availability. Clients look up open slots and book appointments, with the system automatically handling buffer time between appointments, timezone conversion, and conflict prevention. Business owners manage everything through an authenticated account; booking and availability lookups are public, so clients don't need accounts to book.
-
-## Architecture
-
-- **FastAPI** — HTTP layer, request/response validation
-- **SQLAlchemy 2.0 + PostgreSQL (hosted on Neon)** — data layer
-- **Alembic** — versioned schema migrations
-- **JWT (python-jose) + bcrypt** — business authentication
-- **`zoneinfo`** — timezone-correct, DST-safe conversions between UTC and business-local time
-
-The codebase is layered deliberately: routers stay thin (HTTP concerns only), services hold all business logic (conflict detection, availability generation, cancellation rules), and models describe data only. This keeps the availability algorithm and booking logic independently testable without spinning up HTTP.
+```
 app/
-├── models/       # SQLAlchemy ORM classes
-├── schemas/      # Pydantic request/response shapes
-├── routers/      # FastAPI route handlers (thin)
-├── services/     # business logic (availability engine, booking rules)
-├── auth/         # JWT + password hashing
-└── core/         # custom exceptions
-## The core guarantee: no double-booking, enforced by the database
+├── models/       # database tables
+├── schemas/      # request and response shapes
+├── routers/      # HTTP routes
+├── services/     # availability and booking rules
+├── auth/         # JWT and password hashing
+└── core/         # exceptions
+```
 
-Rather than relying solely on application-level checks (which can race — two clients booking the same slot within milliseconds of each other), conflict prevention is enforced directly in Postgres via an exclusion constraint:
+## No double-booking
+
+Postgres itself rejects overlapping bookings, so concurrent requests cannot race:
 
 ```sql
 ALTER TABLE bookings
@@ -42,30 +32,18 @@ EXCLUDE USING gist (
 WHERE (status != 'cancelled');
 ```
 
-This means two overlapping bookings for the same staff member are **structurally impossible** to insert, regardless of what the application code does or how many requests arrive simultaneously. The API layer catches the resulting constraint violation and returns a clean `409 Conflict` rather than a raw database error.
+The API returns `409 Conflict` when the constraint is violated.
 
-## Availability engine
+## Availability
 
-Availability is computed on demand, not pre-generated and stored:
+Open slots are computed per request: the staff member's hours for that day, in the business's timezone, minus existing bookings and buffers. Between two bookings the longer buffer applies. Creating or rescheduling a booking enforces the same hours and buffers. Slots are returned in UTC and local time. `zoneinfo` handles daylight saving.
 
-1. The requested date is anchored in the **business's** timezone (not the server's, not the client's) — this matters because a business's calendar day doesn't align with UTC's calendar day.
-2. Candidate start times are generated on a fixed grid (default: every 15 minutes, configurable per business), independent of any single service's duration — this makes better use of gaps between bookings than stepping by duration would.
-3. Existing bookings for that staff member are fetched (indexed by `staff_id` + `start_at`), each expanded by that booking's service's buffer time.
-4. Candidates overlapping any occupied window are filtered out.
-5. Remaining slots are returned in both UTC and business-local time, so clients don't need to do their own timezone math.
+## Per-business settings
 
-All timezone math uses Python's `zoneinfo`, which correctly accounts for DST transitions on a per-date basis — no hardcoded offsets anywhere.
-
-## Configurable per-business behavior
-
-Rather than a rigid schema or a fragile dynamic-schema system, business-specific variation is handled two ways:
-
-- **`Business.settings`** (JSONB) — behavioral config, e.g. `slot_increment_minutes`, `cancellation_window_hours`. Changing behavior for a business doesn't require a code change or migration.
-- **`Booking.custom_fields`** (JSONB) — an escape hatch for genuinely business-specific data (e.g. a tutor's "grade_level") that doesn't warrant a dedicated column.
+- `Business.settings`: `slot_increment_minutes` (default 15) and `cancellation_window_hours` (default 0), the notice needed to cancel or reschedule.
+- `Booking.custom_fields`: any extra data a business needs.
 
 ## API overview
-
-Full interactive documentation with request/response schemas is available at [`/docs`](https://booking-scheduler-5dct.onrender.com/docs). Core endpoints:
 
 | Method | Endpoint | Auth required | Description |
 |---|---|---|---|
@@ -74,54 +52,41 @@ Full interactive documentation with request/response schemas is available at [`/
 | POST | `/staff` | Yes | Create a staff member under the authenticated business |
 | POST | `/services` | Yes | Create a service (with duration and buffer times) |
 | POST | `/availability-rules` | Yes | Define a recurring weekly availability window for a staff member |
+| PUT | `/staff/{id}/working-hours` | Yes | Replace a staff member's working week |
+| PUT | `/services/{id}/buffers` | Yes | Set a service's buffer times |
 | GET | `/availability` | No | Get open slots for a staff member, service, and date |
 | GET | `/bookings` | Yes | List the business's bookings, earliest first, with service and staff names (filters: `start_from`, `start_before`, `status`, `limit`) |
 | POST | `/bookings` | No | Create a booking |
-| GET | `/bookings/{id}` | No | Look up a booking |
-| PATCH | `/bookings/{id}/cancel` | No | Cancel a booking |
-| PATCH | `/bookings/{id}/reschedule` | No | Reschedule to a new time (preserves history) |
+| GET | `/bookings/{id}` | Yes | Look up a booking |
+| PATCH | `/bookings/{id}/cancel` | Yes | Cancel a booking |
+| PATCH | `/bookings/{id}/reschedule` | Yes | Reschedule to a new time (preserves history) |
 
-Booking/availability endpoints are intentionally public (except the business's own list of bookings) — clients shouldn't need an account to book an appointment. Management endpoints (creating staff, services, or rules) require a business's JWT and are automatically scoped to that business.
+Clients can look up slots and book without an account. Only the business can view or change bookings, and only its own.
 
 ## Running locally
 
 ```bash
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
-
-# create a .env file with:
-# DATABASE_URL=postgresql://...
-# JWT_SECRET=<generate with: python3 -c "import secrets; print(secrets.token_hex(32))">
-# JWT_ALGORITHM=HS256
-# ACCESS_TOKEN_EXPIRE_MINUTES=60
-
+cp .env.example .env      # set DATABASE_URL and JWT_SECRET
 ./venv/bin/alembic upgrade head
 ./venv/bin/uvicorn app.main:app --reload
 ```
 
-Visit `http://127.0.0.1:8000/docs` for interactive API docs.
+Interactive docs: http://127.0.0.1:8000/docs
 
-## Testing
+## Tests
 
 ```bash
-./venv/bin/pytest
+createdb booking_test
+./venv/bin/pip install -r requirements-dev.txt
+TEST_DATABASE_URL=postgresql://localhost/booking_test ./venv/bin/python -m pytest
 ```
 
-Unit tests cover the availability engine in isolation (no HTTP layer), including a DST-boundary date case. `tests/test_list_bookings.py` goes through the HTTP layer and writes to the database in `DATABASE_URL` (removing what it wrote afterwards), so run it against a development database, never production. Conflict detection, cancellation windows, and reschedule behavior were additionally verified end-to-end via live API calls during development.
+Tests need PostgreSQL and delete all data in `TEST_DATABASE_URL`, so its name must end in `_test`. They never use `DATABASE_URL`.
 
-## MVP scope vs. future work
+## Future work
 
-**Built:**
-- Recurring weekly availability rules per staff member
-- Timezone-aware, DST-safe availability computation
-- Buffer time between appointments
-- Database-enforced conflict prevention (no double-booking, race-condition-safe)
-- Cancellation with configurable notice-period requirements
-- Reschedule with full history (linked via `rescheduled_from_id`)
-- Business authentication (JWT), scoped management endpoints
-- Per-business configurable behavior via JSONB settings, with a JSONB escape hatch for arbitrary custom fields
-
-**Explicit future work:**
 - Non-recurring/manual schedules for staff whose availability doesn't fit a weekly pattern (e.g. a tutor who sets availability week-by-week)
 - Temporary slot holding during a multi-step checkout flow (to prevent a slot being taken mid-booking)
 - Split shifts (multiple availability windows per staff member per day)
@@ -133,4 +98,4 @@ Unit tests cover the availability engine in isolation (no HTTP layer), including
 
 ## Author
 
-Built by Roberto Reyna ([rrobert8282](https://github.com/rrobert8282)) as a portfolio project, targeting eventual real-world use with a small service business in exchange for a live case study.
+Built by Roberto Reyna ([rrobert8282](https://github.com/rrobert8282)).

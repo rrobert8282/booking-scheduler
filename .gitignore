@@ -1,7 +1,8 @@
 venv/
 __pycache__/
 *.pyc
-.env
 .pytest_cache/
+.env
+.env.save
 *.egg-info/
 .DS_Store

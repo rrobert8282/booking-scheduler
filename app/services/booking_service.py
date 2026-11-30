@@ -1,137 +1,104 @@
 from datetime import datetime, timedelta, timezone
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import Booking, Service, Staff, Business
-from app.core.exceptions import (
-    SlotConflictError,
-    BookingNotFoundError,
-    InvalidBookingStateError,
-)
-
-DEFAULT_CANCELLATION_WINDOW_HOURS = 0  # 0 = no restriction unless business configures one
+from app.core.exceptions import BookingError, NotFoundError, SlotConflictError
+from app.database import get_or_404, save
+from app.models import Booking, Business, Service, Staff
+from app.schemas.booking import BookingCreate
+from app.services.availability_service import get_nearby_bookings, get_working_hours, is_free
+from app.services.timezone_utils import utc_to_local
 
 
-def create_booking(
-    db: Session,
-    business_id: int,
-    staff_id: int,
-    service_id: int,
-    client_name: str,
-    client_email: str,
-    client_phone: str | None,
-    start_at_utc: datetime,
-    custom_fields: dict,
-) -> Booking:
-    service = db.query(Service).filter(Service.id == service_id).first()
-    if service is None:
-        raise ValueError("Service not found")
+def create_booking(db: Session, payload: BookingCreate) -> Booking:
+    business = get_or_404(db, Business, payload.business_id)
+    service = get_or_404(db, Service, payload.service_id)
+    staff = get_or_404(db, Staff, payload.staff_id)
+    if service.business_id != business.id:
+        raise NotFoundError("Service not found")
+    if staff.business_id != business.id:
+        raise NotFoundError("Staff not found")
 
-    if start_at_utc <= datetime.now(timezone.utc):
-        raise ValueError("Cannot book a time in the past")
+    booking = Booking(**payload.model_dump(exclude={"start_at_utc"}))
+    return save_booking(db, business, service, payload.start_at_utc, booking)
 
-    end_at_utc = start_at_utc + timedelta(minutes=service.duration_minutes)
 
-    booking = Booking(
-        business_id=business_id,
-        staff_id=staff_id,
-        service_id=service_id,
-        client_name=client_name,
-        client_email=client_email,
-        client_phone=client_phone,
-        start_at=start_at_utc,
-        end_at=end_at_utc,
-        status="confirmed",
-        custom_fields=custom_fields,
-    )
-    db.add(booking)
-
-    try:
-        db.commit()
-    except IntegrityError as e:
-        db.rollback()
-        if "no_overlapping_bookings" in str(e.orig):
-            raise SlotConflictError(
-                "This time slot is no longer available for the selected staff member."
-            ) from e
-        raise
-
-    db.refresh(booking)
+def get_booking(db: Session, business: Business, booking_id: int, lock: bool = False) -> Booking:
+    booking = db.get(Booking, booking_id, with_for_update=lock or None)
+    if booking is None or booking.business_id != business.id:
+        raise NotFoundError("Booking not found")
     return booking
 
 
-def cancel_booking(db: Session, booking_id: int) -> Booking:
-    booking = db.query(Booking).filter(Booking.id == booking_id).first()
-    if booking is None:
-        raise BookingNotFoundError(f"Booking {booking_id} not found")
-
-    if booking.status == "cancelled":
-        raise InvalidBookingStateError("Booking is already cancelled")
-
-    business = db.query(Business).filter(Business.id == booking.business_id).first()
-    window_hours = business.settings.get(
-        "cancellation_window_hours", DEFAULT_CANCELLATION_WINDOW_HOURS
-    )
-
-    if window_hours > 0:
-        cutoff = booking.start_at - timedelta(hours=window_hours)
-        if datetime.now(timezone.utc) > cutoff:
-            raise InvalidBookingStateError(
-                f"Cancellations require at least {window_hours} hours' notice."
-            )
-
-    booking.status = "cancelled"
-    booking.cancelled_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(booking)
-    return booking
+def cancel_booking(db: Session, business: Business, booking_id: int) -> Booking:
+    booking = get_booking(db, business, booking_id, lock=True)
+    mark_cancelled(business, booking)
+    return save(db, booking)
 
 
 def reschedule_booking(
-    db: Session,
-    booking_id: int,
-    new_start_at_utc: datetime,
+    db: Session, business: Business, booking_id: int, new_start: datetime
 ) -> Booking:
-    old_booking = db.query(Booking).filter(Booking.id == booking_id).first()
-    if old_booking is None:
-        raise BookingNotFoundError(f"Booking {booking_id} not found")
+    """Cancel the booking and create a new one linked to it."""
+    old = get_booking(db, business, booking_id, lock=True)
+    mark_cancelled(business, old)
+    db.flush()  # frees the old time for the new booking
 
-    if old_booking.status == "cancelled":
-        raise InvalidBookingStateError("Cannot reschedule a cancelled booking")
-
-    if new_start_at_utc <= datetime.now(timezone.utc):
-        raise ValueError("Cannot reschedule to a time in the past")
-
-    service = db.query(Service).filter(Service.id == old_booking.service_id).first()
-    new_end_at_utc = new_start_at_utc + timedelta(minutes=service.duration_minutes)
-
-    new_booking = Booking(
-        business_id=old_booking.business_id,
-        staff_id=old_booking.staff_id,
-        service_id=old_booking.service_id,
-        client_name=old_booking.client_name,
-        client_email=old_booking.client_email,
-        client_phone=old_booking.client_phone,
-        start_at=new_start_at_utc,
-        end_at=new_end_at_utc,
-        status="confirmed",
-        custom_fields=old_booking.custom_fields,
-        rescheduled_from_id=old_booking.id,
+    new = Booking(
+        business_id=old.business_id,
+        staff_id=old.staff_id,
+        service_id=old.service_id,
+        client_name=old.client_name,
+        client_email=old.client_email,
+        client_phone=old.client_phone,
+        custom_fields=old.custom_fields,
+        rescheduled_from_id=old.id,
     )
-    db.add(new_booking)
+    return save_booking(db, business, db.get(Service, old.service_id), new_start, new)
 
-    old_booking.status = "cancelled"
-    old_booking.cancelled_at = datetime.now(timezone.utc)
 
+def mark_cancelled(business: Business, booking: Booking) -> None:
+    if booking.status == "cancelled":
+        raise BookingError("Booking is already cancelled")
+
+    now = datetime.now(timezone.utc)
+    notice_hours = business.settings.get("cancellation_window_hours", 0)
+    if notice_hours > 0 and now > booking.start_at - timedelta(hours=notice_hours):
+        raise BookingError(f"Changes require at least {notice_hours} hours' notice.")
+
+    booking.status = "cancelled"
+    booking.cancelled_at = now
+
+
+def save_booking(
+    db: Session, business: Business, service: Service, start: datetime, booking: Booking
+) -> Booking:
+    if start <= datetime.now(timezone.utc):
+        raise BookingError("Cannot book a time in the past")
+
+    booking.start_at = start
+    booking.end_at = start + timedelta(minutes=service.duration_minutes)
+    booking.status = "confirmed"
+    check_slot(db, business, service, booking)
     try:
-        db.commit()
-    except IntegrityError as e:
+        return save(db, booking)
+    except IntegrityError as error:
         db.rollback()
-        if "no_overlapping_bookings" in str(e.orig):
-            raise SlotConflictError(
-                "The requested new time is no longer available."
-            ) from e
+        if "no_overlapping_bookings" in str(error.orig):
+            raise SlotConflictError("This time slot is no longer available.") from error
         raise
 
-    db.refresh(new_booking)
-    return new_booking
+
+def check_slot(db: Session, business: Business, service: Service, booking: Booking) -> None:
+    # Locking the staff member makes concurrent bookings check buffers one at a time.
+    db.get(Staff, booking.staff_id, with_for_update=True)
+
+    local_date = utc_to_local(booking.start_at, business.timezone).date()
+    hours = get_working_hours(db, booking.staff_id, local_date, business.timezone)
+    if hours is None or booking.start_at < hours[0] or booking.end_at > hours[1]:
+        raise BookingError("This time is outside working hours")
+
+    nearby = get_nearby_bookings(db, booking.staff_id, booking.start_at, booking.end_at)
+    if not is_free(booking.start_at, booking.end_at, service, nearby):
+        raise SlotConflictError("This time slot is no longer available.")

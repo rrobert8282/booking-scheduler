@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from sqlalchemy import String, Integer, ForeignKey, DateTime
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -25,4 +27,7 @@ class Booking(Base):
     rescheduled_from_id: Mapped[int] = mapped_column(ForeignKey("bookings.id"), nullable=True)
 
     custom_fields: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
-    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), server_default="now()")
+    # Set here because the column's database default is fixed at migration time.
+    created_at: Mapped[object] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), server_default="now()"
+    )

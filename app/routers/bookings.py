@@ -1,6 +1,4 @@
-from datetime import datetime, timezone
-
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_business
@@ -9,50 +7,25 @@ from app.models import Booking, Business, Service, Staff
 from app.schemas.booking import (
     BookingCreate,
     BookingListItem,
-    BookingResponse,
     BookingRescheduleRequest,
+    BookingResponse,
+    UtcDatetime,
 )
-from app.services.booking_service import create_booking, cancel_booking, reschedule_booking
-from app.core.exceptions import SlotConflictError, BookingNotFoundError, InvalidBookingStateError
+from app.services import booking_service
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
 
 @router.post("", response_model=BookingResponse, status_code=201)
-def create_booking_route(payload: BookingCreate, db: Session = Depends(get_db)):
-    try:
-        booking = create_booking(
-            db=db,
-            business_id=payload.business_id,
-            staff_id=payload.staff_id,
-            service_id=payload.service_id,
-            client_name=payload.client_name,
-            client_email=payload.client_email,
-            client_phone=payload.client_phone,
-            start_at_utc=payload.start_at_utc,
-            custom_fields=payload.custom_fields,
-        )
-    except SlotConflictError as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    except ValueError as e:
-        detail = str(e)
-        status_code = 404 if "not found" in detail.lower() else 400
-        raise HTTPException(status_code=status_code, detail=detail)
-    return booking
-
-
-def _as_utc(moment: datetime | None) -> datetime | None:
-    # A time without a zone is taken as UTC, like every other time in this API.
-    if moment is not None and moment.tzinfo is None:
-        return moment.replace(tzinfo=timezone.utc)
-    return moment
+def create_booking(payload: BookingCreate, db: Session = Depends(get_db)):
+    return booking_service.create_booking(db, payload)
 
 
 @router.get("", response_model=list[BookingListItem])
-def list_bookings_route(
-    start_from: datetime | None = Query(None, description="Only bookings starting at or after this UTC time"),
-    start_before: datetime | None = Query(None, description="Only bookings starting before this UTC time"),
-    status: str | None = Query(None, description="Only bookings with this status, e.g. confirmed or cancelled"),
+def list_bookings(
+    start_from: UtcDatetime | None = None,
+    start_before: UtcDatetime | None = None,
+    status: str | None = None,
     limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
     current_business: Business = Depends(get_current_business),
@@ -64,11 +37,11 @@ def list_bookings_route(
         .join(Staff, Staff.id == Booking.staff_id)
         .filter(Booking.business_id == current_business.id)
     )
-    if start_from is not None:
-        query = query.filter(Booking.start_at >= _as_utc(start_from))
-    if start_before is not None:
-        query = query.filter(Booking.start_at < _as_utc(start_before))
-    if status is not None:
+    if start_from:
+        query = query.filter(Booking.start_at >= start_from)
+    if start_before:
+        query = query.filter(Booking.start_at < start_before)
+    if status:
         query = query.filter(Booking.status == status)
 
     rows = query.order_by(Booking.start_at, Booking.id).limit(limit).all()
@@ -83,34 +56,30 @@ def list_bookings_route(
 
 
 @router.get("/{booking_id}", response_model=BookingResponse)
-def get_booking(booking_id: int, db: Session = Depends(get_db)):
-    booking = db.query(Booking).filter(Booking.id == booking_id).first()
-    if booking is None:
-        raise HTTPException(status_code=404, detail="Booking not found")
-    return booking
+def get_booking(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_business: Business = Depends(get_current_business),
+):
+    return booking_service.get_booking(db, current_business, booking_id)
 
 
 @router.patch("/{booking_id}/cancel", response_model=BookingResponse)
-def cancel_booking_route(booking_id: int, db: Session = Depends(get_db)):
-    try:
-        return cancel_booking(db, booking_id)
-    except BookingNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except InvalidBookingStateError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+def cancel_booking(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_business: Business = Depends(get_current_business),
+):
+    return booking_service.cancel_booking(db, current_business, booking_id)
 
 
 @router.patch("/{booking_id}/reschedule", response_model=BookingResponse)
-def reschedule_booking_route(
-    booking_id: int, payload: BookingRescheduleRequest, db: Session = Depends(get_db)
+def reschedule_booking(
+    booking_id: int,
+    payload: BookingRescheduleRequest,
+    db: Session = Depends(get_db),
+    current_business: Business = Depends(get_current_business),
 ):
-    try:
-        return reschedule_booking(db, booking_id, payload.new_start_at_utc)
-    except SlotConflictError as e:
-        raise HTTPException(status_code=409, detail=str(e))
-    except BookingNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except InvalidBookingStateError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    return booking_service.reschedule_booking(
+        db, current_business, booking_id, payload.new_start_at_utc
+    )

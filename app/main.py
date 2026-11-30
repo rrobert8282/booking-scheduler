@@ -1,27 +1,25 @@
-from fastapi import FastAPI, Depends
+from fastapi import Depends, FastAPI
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import BookingError
 from app.database import get_db
-from app.routers import businesses, staff, services, availability, bookings, auth
+from app.routers import auth, availability, bookings, businesses, services, staff
 
 app = FastAPI(
     title="Appointment Scheduler API",
-    description=(
-        "A multi-tenant appointment booking API for small service businesses "
-        "(salons, tutors, and similar). Supports staff scheduling, buffer time "
-        "between appointments, timezone-aware availability, and conflict-free "
-        "booking enforced at the database level via a Postgres exclusion constraint."
-    ),
+    description="A multi-tenant appointment booking API for small service businesses.",
     version="0.1.0",
 )
 
-app.include_router(auth.router)
-app.include_router(businesses.router)
-app.include_router(staff.router)
-app.include_router(services.router)
-app.include_router(availability.router)
-app.include_router(bookings.router)
+for module in (auth, businesses, staff, services, availability, bookings):
+    app.include_router(module.router)
+
+
+@app.exception_handler(BookingError)
+def handle_booking_error(request, error: BookingError):
+    return JSONResponse({"detail": str(error)}, status_code=error.status_code)
 
 
 @app.get("/health")
