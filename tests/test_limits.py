@@ -30,6 +30,24 @@ def test_bookings_are_limited_per_address(business, book):
     assert book(business, START + timedelta(days=7), ip="198.51.100.2").status_code == 201
 
 
+def test_a_business_can_add_its_own_bookings_past_the_address_limit(business, book):
+    statuses = [
+        book(business, START + timedelta(days=day), ip="198.51.100.1", auth=business.auth).status_code
+        for day in range(BOOKINGS_PER_IP.amount + 1)
+    ]
+    assert statuses == [201] * (BOOKINGS_PER_IP.amount + 1)
+
+
+@pytest.mark.parametrize("token", ["another business", "invalid"])
+def test_other_tokens_do_not_lift_the_address_limit(business, make_business, book, token):
+    auth = make_business("barber").auth if token == "another business" else {"Authorization": "Bearer nope"}
+    statuses = [
+        book(business, START + timedelta(days=day), ip="198.51.100.1", auth=auth).status_code
+        for day in range(BOOKINGS_PER_IP.amount + 1)
+    ]
+    assert statuses == [201] * BOOKINGS_PER_IP.amount + [429]
+
+
 def test_bookings_are_limited_per_business_across_addresses(business, make_business, book):
     for _ in range(BOOKINGS_PER_BUSINESS.amount):
         assert book(business).status_code != 429

@@ -84,7 +84,7 @@ def business(make_business):
 def book(client):
     visitor = count()  # each booking comes from a new address, so only the rate limit tests meet the limit
 
-    def post(business, start=START, ip=None, **changes):
+    def post(business, start=START, ip=None, auth=None, **changes):
         payload = {
             "business_id": business.id,
             "staff_id": business.staff_id,
@@ -94,6 +94,6 @@ def book(client):
             "start_at_utc": start.isoformat(),
         }
         ip = ip or f"203.0.113.{next(visitor)}"
-        return client.post("/bookings", json=payload | changes, headers={"CF-Connecting-IP": ip})
+        return client.post("/bookings", json=payload | changes, headers={"CF-Connecting-IP": ip} | (auth or {}))
 
     return post

@@ -1,7 +1,7 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import get_current_business
+from app.auth.dependencies import get_current_business, get_signed_in_business_id
 from app.database import get_db
 from app.models import Booking, Business, Service, Staff
 from app.rate_limit import limit_bookings, limit_business_bookings
@@ -17,10 +17,16 @@ from app.services import booking_service
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
 
-@router.post(
-    "", response_model=BookingResponse, status_code=201, dependencies=[Depends(limit_bookings)]
-)
-def create_booking(payload: BookingCreate, db: Session = Depends(get_db)):
+@router.post("", response_model=BookingResponse, status_code=201)
+def create_booking(
+    payload: BookingCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    signed_in_business_id: int | None = Depends(get_signed_in_business_id),
+):
+    # A business adding its own bookings may do it all from one address, such as a front desk's.
+    if signed_in_business_id != payload.business_id:
+        limit_bookings(request)
     limit_business_bookings(payload.business_id)
     return booking_service.create_booking(db, payload)
 

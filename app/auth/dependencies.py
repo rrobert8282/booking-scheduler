@@ -7,6 +7,14 @@ from app.database import get_db
 from app.models import Business
 
 bearer_scheme = HTTPBearer()
+optional_bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def get_signed_in_business_id(
+    credentials: HTTPAuthorizationCredentials | None = Depends(optional_bearer_scheme),
+) -> int | None:
+    """The business a valid token belongs to, for public endpoints that also serve visitors."""
+    return decode_access_token(credentials.credentials) if credentials else None
 
 
 def get_current_business(
