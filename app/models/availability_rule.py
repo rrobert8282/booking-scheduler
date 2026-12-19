@@ -1,4 +1,4 @@
-from sqlalchemy import Integer, ForeignKey, Time, Date, String
+from sqlalchemy import Index, Integer, ForeignKey, Time, Date, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -6,6 +6,7 @@ from app.models.base import Base
 
 class AvailabilityRule(Base):
     __tablename__ = "availability_rules"
+    __table_args__ = (Index("ix_availability_rules_staff_day", "staff_id", "day_of_week"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     staff_id: Mapped[int] = mapped_column(ForeignKey("staff.id"), nullable=False)

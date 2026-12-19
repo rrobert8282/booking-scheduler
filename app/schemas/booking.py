@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from typing import Annotated
 
@@ -11,6 +12,18 @@ def as_utc(moment: datetime) -> datetime:
 UtcDatetime = Annotated[datetime, AfterValidator(as_utc)]  # no timezone means UTC
 
 
+MAX_CUSTOM_FIELDS = 20
+MAX_CUSTOM_FIELDS_LENGTH = 4000
+
+
+def check_custom_fields(fields: dict) -> dict:
+    if len(fields) > MAX_CUSTOM_FIELDS:
+        raise ValueError(f"At most {MAX_CUSTOM_FIELDS} custom fields are allowed")
+    if len(json.dumps(fields)) > MAX_CUSTOM_FIELDS_LENGTH:
+        raise ValueError(f"Custom fields may take at most {MAX_CUSTOM_FIELDS_LENGTH} characters as JSON")
+    return fields
+
+
 class BookingCreate(BaseModel):
     business_id: int
     staff_id: int
@@ -19,7 +32,7 @@ class BookingCreate(BaseModel):
     client_email: EmailStr
     client_phone: str | None = Field(default=None, max_length=50)
     start_at_utc: UtcDatetime
-    custom_fields: dict = Field(default_factory=dict)
+    custom_fields: Annotated[dict, AfterValidator(check_custom_fields)] = Field(default_factory=dict)
 
 
 class BookingRescheduleRequest(BaseModel):

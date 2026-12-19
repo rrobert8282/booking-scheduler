@@ -3,9 +3,9 @@ from datetime import date, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from app.models import AvailabilityRule, Booking, Business, Service
+from app.schemas.business import BusinessSettings
 from app.services.timezone_utils import combine_local_to_utc, utc_to_local
 
-DEFAULT_SLOT_INCREMENT_MINUTES = 15
 MAX_BUFFER = timedelta(days=1)
 
 
@@ -21,9 +21,8 @@ def get_open_slots(
     start, closing = hours
     nearby = get_nearby_bookings(db, staff_id, start, closing)
     duration = timedelta(minutes=service.duration_minutes)
-    increment = timedelta(
-        minutes=business.settings.get("slot_increment_minutes", DEFAULT_SLOT_INCREMENT_MINUTES)
-    )
+    settings = BusinessSettings.model_validate(business.settings)
+    increment = timedelta(minutes=settings.slot_increment_minutes)
 
     slots = []
     while start + duration <= closing:

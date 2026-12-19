@@ -18,16 +18,19 @@ def check_password(password: str) -> str:
     return password
 
 
+LowercaseEmail = Annotated[EmailStr, AfterValidator(str.lower)]
+
+
 class SignupRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     timezone: Annotated[str, AfterValidator(check_timezone)]
-    email: EmailStr
-    password: Annotated[str, Field(min_length=8), AfterValidator(check_password)]
+    email: LowercaseEmail
+    password: Annotated[str, Field(min_length=15), AfterValidator(check_password)]
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
-    password: str
+    email: LowercaseEmail
+    password: str = Field(max_length=200)
 
 
 class TokenResponse(BaseModel):

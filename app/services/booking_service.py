@@ -7,6 +7,7 @@ from app.core.exceptions import BookingError, NotFoundError, SlotConflictError
 from app.database import get_or_404, save
 from app.models import Booking, Business, Service, Staff
 from app.schemas.booking import BookingCreate
+from app.schemas.business import BusinessSettings
 from app.services.availability_service import get_nearby_bookings, get_working_hours, is_free
 from app.services.timezone_utils import utc_to_local
 
@@ -63,7 +64,7 @@ def mark_cancelled(business: Business, booking: Booking) -> None:
         raise BookingError("Booking is already cancelled")
 
     now = datetime.now(timezone.utc)
-    notice_hours = business.settings.get("cancellation_window_hours", 0)
+    notice_hours = BusinessSettings.model_validate(business.settings).cancellation_window_hours
     if notice_hours > 0 and now > booking.start_at - timedelta(hours=notice_hours):
         raise BookingError(f"Changes require at least {notice_hours} hours' notice.")
 

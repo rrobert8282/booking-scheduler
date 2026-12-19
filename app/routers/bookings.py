@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.auth.dependencies import get_current_business
 from app.database import get_db
 from app.models import Booking, Business, Service, Staff
+from app.rate_limit import limit_bookings, limit_business_bookings
 from app.schemas.booking import (
     BookingCreate,
     BookingListItem,
@@ -16,8 +17,11 @@ from app.services import booking_service
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
 
-@router.post("", response_model=BookingResponse, status_code=201)
+@router.post(
+    "", response_model=BookingResponse, status_code=201, dependencies=[Depends(limit_bookings)]
+)
 def create_booking(payload: BookingCreate, db: Session = Depends(get_db)):
+    limit_business_bookings(payload.business_id)
     return booking_service.create_booking(db, payload)
 
 

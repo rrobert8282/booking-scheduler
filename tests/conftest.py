@@ -16,6 +16,7 @@ os.environ.update(
 )
 
 from datetime import datetime, timezone
+from itertools import count
 from types import SimpleNamespace
 
 from alembic import command
@@ -25,6 +26,7 @@ from fastapi.testclient import TestClient
 from app.database import SessionLocal, engine
 from app.main import app
 from app.models import Base
+from app.rate_limit import limiter
 
 START = datetime(2030, 3, 4, 15, tzinfo=timezone.utc)  # a Monday
 
@@ -32,6 +34,11 @@ START = datetime(2030, 3, 4, 15, tzinfo=timezone.utc)  # a Monday
 @pytest.fixture(scope="session", autouse=True)
 def migrated_database():
     command.upgrade(Config("alembic.ini"), "head")
+
+
+@pytest.fixture(autouse=True)
+def fresh_rate_limits():
+    limiter.storage.reset()
 
 
 @pytest.fixture
@@ -75,7 +82,9 @@ def business(make_business):
 
 @pytest.fixture
 def book(client):
-    def post(business, start=START, **changes):
+    visitor = count()  # each booking comes from a new address, so only the rate limit tests meet the limit
+
+    def post(business, start=START, ip=None, **changes):
         payload = {
             "business_id": business.id,
             "staff_id": business.staff_id,
@@ -84,6 +93,7 @@ def book(client):
             "client_email": "ana@example.com",
             "start_at_utc": start.isoformat(),
         }
-        return client.post("/bookings", json=payload | changes)
+        ip = ip or f"203.0.113.{next(visitor)}"
+        return client.post("/bookings", json=payload | changes, headers={"CF-Connecting-IP": ip})
 
     return post

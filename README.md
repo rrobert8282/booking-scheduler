@@ -41,7 +41,9 @@ Open slots are computed per request: the staff member's hours for that day, in t
 ## Per-business settings
 
 - `Business.settings`: `slot_increment_minutes` (default 15) and `cancellation_window_hours` (default 0), the notice needed to cancel or reschedule.
-- `Booking.custom_fields`: any extra data a business needs.
+- `Booking.custom_fields`: any extra data a business needs, up to 20 fields and 4000 characters as JSON.
+
+Other keys in `settings` are never returned by the API.
 
 ## API overview
 
@@ -63,12 +65,16 @@ Open slots are computed per request: the staff member's hours for that day, in t
 
 Clients can look up slots and book without an account. Only the business can view or change bookings, and only its own.
 
+## Limits
+
+Signups, logins and public bookings are rate limited (`app/rate_limit.py`). Past the limit the API answers 429 with a `Retry-After` header. Passwords need 15 to 72 characters.
+
 ## Running locally
 
 ```bash
 python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
-cp .env.example .env      # set DATABASE_URL and JWT_SECRET
+cp .env.example .env      # set DATABASE_URL and JWT_SECRET (32+ characters)
 ./venv/bin/alembic upgrade head
 ./venv/bin/uvicorn app.main:app --reload
 ```

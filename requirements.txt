@@ -4,6 +4,7 @@ sqlalchemy==2.0.35
 alembic==1.13.3
 psycopg2-binary==2.9.9
 PyJWT==2.15.1
+limits==5.8.0
 pydantic[email]==2.14.4
 pydantic-settings==2.5.2
 python-dotenv==1.2.4
